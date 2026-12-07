@@ -1,0 +1,10 @@
+/data/clients.csv
+/data/test_fige.csv
+/models
+/rapports
+/metrics.json
+mlruns/
+__pycache__/
+.venv/
+.env
+*.pyc

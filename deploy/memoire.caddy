@@ -1,0 +1,20 @@
+# À copier dans ~/Chips4Trees/infra/sites/memoire.caddy (mécanisme prévu par l'infra existante).
+# Remplacer DOMAINE par le domaine choisi et HASH_MOT_DE_PASSE par le résultat de caddy hash-password.
+
+memoire-api.DOMAINE {
+	reverse_proxy memoire-api:8000
+}
+
+memoire-mlflow.DOMAINE {
+	basic_auth {
+		mlflow HASH_MOT_DE_PASSE
+	}
+	reverse_proxy memoire-mlflow:5000
+}
+
+memoire-s3.DOMAINE {
+	request_body {
+		max_size 200MB
+	}
+	reverse_proxy memoire-minio:9000
+}

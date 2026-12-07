@@ -1,0 +1,3 @@
+# Dépendances DIRECTES de la surveillance. Le fichier verrouillé est requirements-monitoring.txt
+evidently==0.4.40
+pandas==2.2.3

@@ -1,0 +1,10 @@
+.git
+.github
+.dvc/cache
+data/
+tests/
+rapports/
+mlruns/
+*.md
+__pycache__
+.venv

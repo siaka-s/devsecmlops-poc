@@ -1,0 +1,19 @@
+# Pipeline d'entraînement rejouable : `dvc repro` refait uniquement les étapes dont une entrée a changé.
+stages:
+  valider:
+    cmd: python -m ml.valider
+    deps: [data/apprenantes.csv, data/test_fige.csv, ml/schema.py, ml/valider.py, ml/donnees.py]
+    outs:
+      - rapports/validation.json:
+          cache: false
+  entrainer:
+    cmd: python -m ml.entrainer
+    deps: [data/apprenantes.csv, rapports/validation.json, ml/entrainer.py, ml/donnees.py]
+    params: [graine, modele]
+    outs: [models/model.joblib]
+  evaluer:
+    cmd: python -m ml.evaluer
+    deps: [models/model.joblib, data/test_fige.csv, ml/evaluer.py]
+    metrics:
+      - metrics.json:
+          cache: false

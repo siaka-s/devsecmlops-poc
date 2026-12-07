@@ -1,0 +1,5 @@
+# Paramètres de l'entraînement, versionnés avec le code
+graine: 42
+modele:
+  C: 1.0
+  max_iter: 1000

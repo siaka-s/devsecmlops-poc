@@ -1,0 +1,70 @@
+# Retour arrière : redéploie une image précédente et replace l'alias « champion ».
+# À tester volontairement hors incident et à chronométrer (scénario S7).
+name: retour-arriere
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "SHA complet du commit de l'image à remettre en service"
+        required: true
+      version_modele:
+        description: "Version du modèle à remettre en champion (numéro MLflow)"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: pipeline-refs/heads/main
+  cancel-in-progress: false
+
+jobs:
+  registre:
+    name: Replacer l'alias « champion »
+    runs-on: ubuntu-24.04
+    environment: entrainement
+    permissions:
+      contents: read
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - run: pip install --require-hashes -r requirements-ml.txt
+      - name: Replacer l'alias
+        env:
+          VERSION: ${{ inputs.version_modele }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+$ ]] || { echo "Version invalide"; exit 1; }
+          echo "debut=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+          python -m ml.registre alias "$VERSION"
+
+  deploiement:
+    name: Redéployer l'image précédente
+    needs: registre
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions: {}
+    steps:
+      - name: Redéployer
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          [[ "$IMAGE" =~ ^[0-9a-f]{40}$ ]] || { echo "SHA invalide"; exit 1; }
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploiement && chmod 600 ~/.ssh/deploiement
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploiement "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" "deployer $IMAGE"
+          for i in $(seq 1 24); do
+            curl -fsS "${{ vars.API_URL }}/health" | grep -q "$IMAGE" && { echo "fin=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"; rm -f ~/.ssh/deploiement; exit 0; }
+            sleep 5
+          done
+          rm -f ~/.ssh/deploiement; exit 1

@@ -1,0 +1,298 @@
+# Pipeline DevSecMLOps unifié : un seul circuit pour les changements de code ET de données.
+# Règles de sécurité (GitHub, « Security hardening for GitHub Actions » ; OWASP Top 10 CI/CD ; OpenSSF Scorecard) :
+#  - aucune permission par défaut, droits minimaux accordés job par job ;
+#  - chaque action tierce épinglée par le SHA complet de son commit (version en commentaire) ;
+#  - secrets rangés dans des environnements GitHub protégés (« entrainement », « production ») ;
+#  - les pull requests exécutent les contrôles SANS accès aux secrets.
+name: pipeline-devsecmlops
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "ml/**"
+      - "data/**.dvc"
+      - "dvc.yaml"
+      - "params.yaml"
+      - "seuils.yaml"
+      - "Dockerfile"
+      - "requirements-*.txt"
+      - "**/requirements.txt"
+      - ".github/workflows/pipeline.yml"
+  workflow_dispatch:
+    inputs:
+      forcer_entrainement:
+        description: "Réentraîner même sans nouvelle version des données"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Deux exécutions sur main ne se chevauchent jamais (le registre et le serveur sont partagés).
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  securite:
+    name: 1. Contrôles de sécurité
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Secrets dans l'historique (Gitleaks, bloquant)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Installer Semgrep (version épinglée)
+        run: pip install semgrep==1.102.0
+
+      - name: Analyse du code (Semgrep, bloquant si sévérité ERROR)
+        run: semgrep scan --config p/python --severity ERROR --error --metrics=off app ml monitoring scripts
+
+      - name: Analyse du code (Semgrep, rapport complet non bloquant)
+        if: always()
+        run: |
+          semgrep scan --config p/python --metrics=off --json -o semgrep.json app ml monitoring scripts || true
+          echo "### Semgrep : constats non bloquants (à corriger sous 7 jours)" >> "$GITHUB_STEP_SUMMARY"
+          python -c "import json;r=json.load(open('semgrep.json'))['results'];print(f'{len(r)} constat(s)');[print(f\"- {x['extra']['severity']} {x['check_id'].split('.')[-1]} : {x['path']}:{x['start']['line']}\") for x in r]" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dépendances vulnérables (Trivy, bloquant si CRITIQUE)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Dépendances vulnérables (Trivy, rapport non bloquant)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,MEDIUM
+          exit-code: "0"
+          format: table
+          output: trivy-dependances.txt
+          skip-setup-trivy: true
+
+      - name: Conserver les rapports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapports-securite
+          path: |
+            semgrep.json
+            trivy-dependances.txt
+          if-no-files-found: ignore
+
+  tests:
+    name: Tests applicatifs
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - name: Installer l'environnement verrouillé (empreintes vérifiées)
+        run: pip install --require-hashes -r requirements-ml.txt
+      - name: Tests de l'API
+        run: pytest -m "not entrainement" -v
+
+  donnees-et-modele:
+    name: 2. Données et modèle
+    needs: [securite, tests]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: entrainement
+    permissions:
+      contents: read
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DVC_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DVC_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ml.txt
+      - run: pip install --require-hashes -r requirements-ml.txt
+
+      - name: Détecter un changement de données
+        id: detection
+        run: |
+          if [ "${{ inputs.forcer_entrainement }}" = "true" ] || \
+             git diff --name-only HEAD~1 HEAD | grep -qE '^(data/.*\.dvc|params\.yaml)$'; then
+            echo "entrainement=true" >> "$GITHUB_OUTPUT"
+            echo "Nouvelle version des données détectée : entraînement d'un candidat." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "entrainement=false" >> "$GITHUB_OUTPUT"
+            echo "Pas de changement de données : réutilisation du champion." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Récupérer les données versionnées (DVC)
+        if: steps.detection.outputs.entrainement == 'true'
+        run: dvc pull data/apprenantes.csv.dvc data/test_fige.csv.dvc
+
+      - name: Valider les données (Pandera, bloquant)
+        if: steps.detection.outputs.entrainement == 'true'
+        run: python -m ml.valider
+
+      - name: Entraîner et évaluer (dvc repro)
+        if: steps.detection.outputs.entrainement == 'true'
+        run: |
+          dvc repro
+          echo "### Métriques du candidat" >> "$GITHUB_STEP_SUMMARY"
+          cat metrics.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lire le champion dans le registre
+        if: steps.detection.outputs.entrainement == 'true'
+        run: python -m ml.registre champion
+
+      - name: Tests données et modèle (seuil absolu + comparaison au champion)
+        if: steps.detection.outputs.entrainement == 'true'
+        run: pytest -m entrainement -v
+
+      - name: Enregistrer et promouvoir le candidat (alias « champion »)
+        if: steps.detection.outputs.entrainement == 'true'
+        run: python -m ml.registre enregistrer
+
+      - name: Récupérer le champion actuel
+        if: steps.detection.outputs.entrainement == 'false'
+        run: python -m ml.registre telecharger
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: modele
+          path: |
+            models/model.joblib
+            models/version.json
+          retention-days: 7
+
+  construction:
+    name: 3. Construction et analyse de l'image
+    needs: donnees-et-modele
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: modele
+          path: models
+      - name: Nom de l'image (minuscules obligatoires)
+        id: image
+        run: echo "nom=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Construire l'image (sans la publier)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.nom }}
+          build-args: VERSION_IMAGE=${{ github.sha }}
+
+      - name: Vulnérabilités de l'image (Trivy, bloquant si CRITIQUE)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.nom }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Rapport complet et SBOM (non bloquants)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.image.outputs.nom }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          skip-setup-trivy: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: ignore
+
+      - name: Publier l'image (registre GitHub)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker push "${{ steps.image.outputs.nom }}"
+
+  deploiement:
+    name: 4. Déploiement continu sur le VPS
+    needs: construction
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment:
+      name: production
+      url: ${{ vars.API_URL }}/docs
+    permissions: {}
+    steps:
+      - name: Préparer la clé SSH dédiée au pipeline
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploiement && chmod 600 ~/.ssh/deploiement
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Déployer la nouvelle image
+        run: |
+          echo "debut=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+          # La clé est restreinte côté serveur : elle ne peut lancer QUE deployer.sh.
+          ssh -i ~/.ssh/deploiement -o StrictHostKeyChecking=yes \
+            "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" "deployer ${GITHUB_SHA}"
+      - name: Vérifier que la nouvelle version répond
+        run: |
+          for i in $(seq 1 24); do
+            reponse=$(curl -fsS "${{ vars.API_URL }}/health" || true)
+            if echo "$reponse" | grep -q "$GITHUB_SHA"; then
+              echo "Version en service : $reponse" >> "$GITHUB_STEP_SUMMARY"
+              echo "fin=$(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "La nouvelle version ne répond pas après 2 minutes : lancer le retour arrière." >&2
+          exit 1
+      - if: always()
+        run: rm -f ~/.ssh/deploiement

@@ -1,0 +1,5 @@
+# Règles de promotion d'un modèle candidat : seuil absolu + comparaison au champion (modèle en service)
+# f1_min : à ajuster après le premier entraînement, puis à NE PLUS modifier pendant les mesures.
+f1_min: 0.62
+# Le candidat est refusé si son F1 est inférieur à celui du champion de plus de cette tolérance.
+tolerance_champion: 0.01

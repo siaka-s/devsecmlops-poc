@@ -1,0 +1,17 @@
+# Sonde de disponibilité externe : l'historique de ce workflow sert de mesure (tableau 6.2).
+name: sonde-disponibilite
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  sonde:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Interroger /health
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${{ vars.API_URL }}/health")
+          echo "$(date -u +%FT%TZ) HTTP $code" >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" = "200" ]
