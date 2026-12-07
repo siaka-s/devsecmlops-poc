@@ -1,0 +1,5 @@
+# Secrets connus et traités. Chaque ligne = empreinte Gitleaks (commit:fichier:règle:ligne).
+# Scénario S3 du mémoire : fausse clé générée pour le test, jamais valide.
+# Procédure réelle : 1) révoquer la clé ; 2) retirer du code ; 3) déclarer l'empreinte ici, avec la date.
+# 2026-12-07 : clé de test S3 retirée au commit suivant.
+0926785e803edbbb859165821781e8b744cf8e29:app/parametres.py:generic-api-key:1

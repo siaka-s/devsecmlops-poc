@@ -21,6 +21,7 @@ on:
       - "requirements-*.txt"
       - "**/requirements.txt"
       - ".github/workflows/pipeline.yml"
+      - ".gitleaksignore"
   workflow_dispatch:
     inputs:
       forcer_entrainement:
