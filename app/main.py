@@ -21,7 +21,7 @@ version_modele = json.loads(Path(CHEMIN_VERSION).read_text()) if Path(CHEMIN_VER
 app = FastAPI(
     title="Alerte précoce sur le risque d'abandon des apprenantes",
     description=(
-        "POC du mémoire : architecture DevSecMLOps unifiée pour PME. "
+        "POC du mémoire (S1) : architecture DevSecMLOps unifiée pour PME. "
         "Après 4 semaines de formation, estime le risque d'abandon d'une apprenante à partir de ses "
         "présences et de son activité sur la plateforme, pour que l'équipe pédagogique puisse l'accompagner. "
         "Aide à la décision : aucune décision automatique n'est prise sur une apprenante."
