@@ -1,3 +1,6 @@
 # Dépendances DIRECTES de la surveillance. Le fichier verrouillé est requirements-monitoring.txt
 evidently==0.4.40
 pandas==2.2.3
+# Planchers de sécurité imposés par Trivy (CVE-2026-63374 sur anyio, CVE-2025-43859 sur h11)
+anyio>=4.14.2
+h11>=0.16.0

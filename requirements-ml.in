@@ -11,3 +11,6 @@ joblib==1.4.2
 fastapi==0.115.6
 uvicorn==0.32.1
 httpx==0.28.1
+# Planchers de sécurité imposés par Trivy (CVE-2026-63374 sur anyio, CVE-2025-43859 sur h11)
+anyio>=4.14.2
+h11>=0.16.0
