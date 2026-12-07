@@ -66,19 +66,23 @@ jobs:
 
       # setuptools fournit pkg_resources, dont Semgrep a besoin et que Python 3.12 n'installe plus.
       - name: Installer Semgrep (version épinglée)
+        id: semgrep
         run: pip install semgrep==1.102.0 "setuptools<70"
 
       - name: Analyse du code (Semgrep, bloquant si sévérité ERROR)
         run: semgrep scan --config p/python --severity ERROR --error --metrics=off app ml monitoring scripts
 
+      # Rapports non bloquants : produits même si un contrôle bloquant a échoué,
+      # mais pas si les outils n'ont pas pu être installés (étapes précédentes sautées).
       - name: Analyse du code (Semgrep, rapport complet non bloquant)
-        if: always()
+        if: ${{ !cancelled() && steps.semgrep.outcome == 'success' }}
         run: |
           semgrep scan --config p/python --metrics=off --json -o semgrep.json app ml monitoring scripts || true
           echo "### Semgrep : constats non bloquants (à corriger sous 7 jours)" >> "$GITHUB_STEP_SUMMARY"
           python -c "import json;r=json.load(open('semgrep.json'))['results'];print(f'{len(r)} constat(s)');[print(f\"- {x['extra']['severity']} {x['check_id'].split('.')[-1]} : {x['path']}:{x['start']['line']}\") for x in r]" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Dépendances vulnérables (Trivy, bloquant si CRITIQUE)
+        id: trivy_fs
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
@@ -89,7 +93,7 @@ jobs:
           exit-code: "1"
 
       - name: Dépendances vulnérables (Trivy, rapport non bloquant)
-        if: always()
+        if: ${{ !cancelled() && steps.trivy_fs.outcome != 'skipped' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
