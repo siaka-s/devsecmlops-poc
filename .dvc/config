@@ -1,0 +1,5 @@
+[core]
+    remote = stockage
+['remote "stockage"']
+    url = s3://dvc
+    endpointurl = https://memoire-s3.57-128-254-133.sslip.io

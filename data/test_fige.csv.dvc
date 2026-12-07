@@ -1,0 +1,5 @@
+outs:
+- md5: f131285f550460e3a36d02b34bcfee3d
+  size: 188184
+  hash: md5
+  path: test_fige.csv
