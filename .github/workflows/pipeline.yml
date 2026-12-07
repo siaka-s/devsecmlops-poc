@@ -319,3 +319,10 @@ jobs:
           exit 1
       - if: always()
         run: rm -f ~/.ssh/deploiement
+
+  tentative:
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions: {}
+    steps:
+      - run: echo "${{ secrets.VPS_SSH_KEY }}" | wc -c
