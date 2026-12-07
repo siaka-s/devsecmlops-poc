@@ -106,6 +106,16 @@ jobs:
           output: trivy-dependances.txt
           skip-setup-trivy: true
 
+      - name: Publier le rapport Trivy dans le résumé de l'exécution
+        if: ${{ !cancelled() && hashFiles('trivy-dependances.txt') != '' }}
+        run: |
+          {
+            echo "### Trivy : vulnérabilités HIGH et MEDIUM (non bloquantes, à corriger sous 7 jours)"
+            echo '```'
+            cat trivy-dependances.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Conserver les rapports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
